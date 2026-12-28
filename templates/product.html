@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+  <title>$title · 商品详情</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #f6f7fb; color: #222537; font: 16px/1.85 system-ui,sans-serif; overflow-wrap:anywhere }
+    main { max-width: 960px; margin: auto; padding: 30px 5% 64px }
+    header, footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px }
+    header b, a { color: #514ac6 }
+    a { text-decoration: none }
+    a:hover { text-decoration: underline }
+    article { margin: 24px 0; padding: clamp(22px,5vw,56px); background: white; border: 1px solid #e5e6f0; border-radius: 22px }
+    .overview { display: flex; gap: 32px; align-items: center }
+    img { width: 40%; max-height: 400px; border-radius: 14px; object-fit: contain }
+    h1 { font-size: clamp(26px,4vw,40px); line-height: 1.35; margin: 0 0 16px }
+    p { margin: 0; color: #555e74 }
+    h2 { margin: 0 0 12px; font-size: 19px }
+    section { padding-top: 24px; margin-top: 28px; border-top: 1px solid #e5e6f0 }
+    ul { margin: 0; padding-left: 1.3em }
+    li::marker { color: #6961cf }
+    li + li { margin-top: 8px }
+    aside { margin-top: 26px; padding: 20px; border-radius: 12px; background: #fff8e7; color: #775321; font-size: 14px }
+    footer, small, span { color: #68718b }
+    small { white-space: nowrap; font-size: 12px }
+    ol { padding-left: 2em; font-size: 14px }
+    ol li { padding: 8px; scroll-margin: 15vh }
+    ol span, ol small { display: inline-block; font-size: 12px; margin: 0 8px }
+    :target { background: #eceaff; border-radius: 6px }
+    @media(max-width:650px) { .overview { flex-direction: column } img { width:100% } footer { align-items: start } }
+    @media print { body { background:white } main, article { border:0; padding:0 } li, aside { break-inside:avoid } }
+  </style>
+</head>
+<body>
+  <main id="top">
+    <header><b>图搜同款　/　商品详情</b><a href="#sources">查看 $count 个来源 ↓</a></header>
+    <article>
+      <div class="overview">
+        $photo
+        <div><h1>$title</h1><p>$description</p></div>
+      </div>
+      $highlights
+      $specs
+      $checks
+    </article>
+    <footer><span>根据公开商品摘要整理，款式和规格请以实物为准。</span><a href="#top">回到顶部 ↑</a></footer>
+    <section id="sources">
+      <h2>参考商品 · $count</h2>
+      <ol>$sources</ol>
+    </section>
+  </main>
+</body>
+</html>

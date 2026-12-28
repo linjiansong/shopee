@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7fb">
+  <title>图搜同款 · 商品发现</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar"><a class="brand" href="/" aria-label="图搜同款首页"><span class="brand-mark">寻</span><span>图搜同款</span></a><span class="top-note">公开网页 · AI 视觉分析</span></header>
+    <section class="hero">
+      <div class="eyebrow"><span></span> 跨境商品发现助手</div>
+      <h1>一张图片，发现<br><em>更多同款可能。</em></h1>
+      <p class="intro">上传一张商品图，从四个平台合计筛选最多 50 个同款链接，综合商品亮点和规格，生成可下载的 HTML 商品页。</p>
+      <form id="search-form">
+        <label id="dropzone" class="dropzone" for="image-input">
+          <input id="image-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-max-mb="{{MAX_UPLOAD_MB}}" hidden>
+          <span class="upload-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14.5v4A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-4"/></svg></span>
+          <span class="drop-title" id="drop-title">拖放图片到这里，或 <b>浏览文件</b></span>
+          <span class="drop-subtitle">支持 JPG、PNG、WebP、GIF · 最大 {{MAX_UPLOAD_MB}} MB</span>
+          <img id="preview" alt="待搜索商品预览" hidden>
+        </label>
+        <label class="image-option"><input id="include-image" type="checkbox">将上传的原图嵌入 HTML 一起保存</label>
+        <button id="submit-button" class="submit-button" type="submit" disabled><span>寻找同款并生成商品页</span><svg viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
+      </form>
+      <p class="market-note"><span>搜索站点</span><b>Lazada PH</b><i>·</i><b>TikTok Shop</b><i>·</i><b>Amazon</b><i>·</i><b>Shopee PH</b></p>
+      <p class="privacy-note">生成的商品页保存在服务器上，任何能访问服务并持有链接的人都可查看。</p>
+    </section>
+    <section id="status" class="status" aria-live="polite" hidden></section>
+    <section id="results-section" class="results-section" hidden>
+      <article id="generated-page" hidden>
+        <div>
+          <strong>已保存 HTML 商品页</strong>
+          <h2 id="page-title"></h2>
+        </div>
+        <div class="page-actions">
+          <a id="page-link" target="_blank" rel="noopener">打开商品页 ↗</a>
+          <a id="page-download" download>下载 HTML</a>
+        </div>
+      </article>
+      <p id="notice" class="results-notice"></p>
+      <div class="results-heading">
+        <div>
+          <div class="eyebrow">搜索结果</div>
+          <h2 id="matched-title" hidden>为你找到 <span id="result-count"></span> 个候选</h2>
+          <h2 id="empty-title" hidden>没有找到相应的产品链接</h2>
+        </div>
+        <div id="product-label" class="product-label"></div>
+      </div>
+      <div id="features" class="features"></div>
+      <div id="results" class="results-grid"></div>
+    </section>
+    <footer><span>以公开网页信息为依据 · 结果仅供参考</span><span>商品匹配，不保证完全相同</span></footer>
+  </main>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
