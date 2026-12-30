@@ -32,7 +32,7 @@ def save_product(directory: Path, listing: Listing, matches: list[dict],
     sources = "".join(
         f'<li id="source-{i}"><span>{escape(item["marketplace"])}</span>'
         f'<a href="{escape(item["url"])}" target="_blank" rel="noopener noreferrer">'
-        f'{escape(item["title"])} ↗</a><small>匹配分 {item["match_score"]}</small></li>'
+        f'{escape(item["title"])} ↗</a><small>主图相似度 {item["match_score"]}</small></li>'
         for i, item in enumerate(matches, 1)
     )
     document = Template(TEMPLATE.read_text(encoding="utf-8")).substitute(

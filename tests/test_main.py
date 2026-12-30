@@ -12,7 +12,7 @@ if __name__ == "__main__":
 
 from openai import APIConnectionError, APITimeoutError
 
-from main import app, marketplace_for_url, normalize_candidates
+from main import IMAGE_BATCH_SIZE, app, marketplace_for_url, normalize_candidates
 from product_ai import Analysis
 
 
@@ -40,8 +40,8 @@ def amazon(i):
     return f"https://www.amazon.com/dp/B{i:09d}"
 
 
-def score(match=90, complete=75, same=True):
-    return {"match_score": match, "completeness_score": complete, "same_product": same}
+def score(match=90, same=True):
+    return {"match_score": match, "same_product": same}
 
 
 def test_normalize_deduplicates_and_limits_to_fifty():
@@ -60,25 +60,25 @@ def test_normalize_deduplicates_and_limits_to_fifty():
 def test_normalize_sort_priority_and_reject_uncertain():
     urls = [amazon(i) for i in range(6)]
     scores = {
-        urls[0]: score(99, 60),
-        urls[1]: score(85, 90),
-        urls[2]: score(85, 95),
-        urls[3]: score(84, 100),
-        urls[4]: score(99, 100, False),
+        urls[0]: score(99),
+        urls[1]: score(85),
+        urls[2]: score(85),
+        urls[3]: score(84),
+        urls[4]: score(99, False),
     }
     normalized = normalize_candidates([{"url": url} for url in urls], scores)
-    assert [item["url"] for item in normalized] == [urls[0], urls[2], urls[1]]
+    assert [item["url"] for item in normalized] == urls[:3]
 
 
 def test_normalize_rejects_unknown_urls_and_clamps_scores():
     urls = ["https://example.org/item", "https://www.lazada.com.ph/products/phone-i123-s456.html",
             "https://www.tiktok.com/@store/video/1234", "https://shopee.ph/search?keyword=pen",
             "https://www.amazon.com/s?k=pen", "https://lazada.com.ph/products/"]
-    normalized = normalize_candidates([{"url": url} for url in urls], {url: score(120, -4) for url in urls})
+    normalized = normalize_candidates([{"url": url} for url in urls], {url: score(120) for url in urls})
     assert len(normalized) == 1
     assert normalized[0]["url"] == urls[1]
     assert normalized[0]["match_score"] == 100
-    assert normalized[0]["completeness_score"] == 0
+    assert "completeness_score" not in normalized[0]
 
 
 @pytest.mark.parametrize("first,second", [
@@ -93,6 +93,29 @@ def test_same_product_id_across_paths(first, second):
         assert [item["url"] for item in normalized] == urls[:1]
 
 
+def test_shopee_browser_notice_uses_name_from_link():
+    url = ("https://shopee.ph/Dr.Flash-Portable-Turbo-Fan-Mini-Fan-Rechargable-120-Level-"
+           "Rechargeable-4000mAh-Handheld-Fan-i.1452894126.28387552922")
+    notice = "Sorry, this browser is no longer supported"
+    results = [{"url": url, "title": notice, "content": notice + ". Please update your browser."}]
+    [item] = normalize_candidates(results, {url: score()})
+    assert item["title"] == ("（来自链接）Dr.Flash Portable Turbo Fan Mini Fan Rechargable 120 Level "
+                             "Rechargeable 4000mAh Handheld Fan")
+    assert item["description"] == ""
+    assert item["url"] == url
+
+
+def test_shopee_browser_notice_without_name_does_not_hide_valid_result():
+    url = "https://shopee.ph/product/123/456"
+    results = [
+        {"url": url, "title": "Sorry, this browser is no longer supported"},
+        {"url": url, "title": "Mini Fan", "content": "Blue fan"},
+    ]
+    [item] = normalize_candidates(results, {url: score()})
+    assert item["title"] == "Mini Fan"
+    assert item["description"] == "Blue fan"
+
+
 @pytest.fixture
 def search_services(monkeypatch, tmp_path):
     monkeypatch.setattr("main.PRODUCT_DIR", tmp_path)
@@ -104,6 +127,7 @@ def search_services(monkeypatch, tmp_path):
     monkeypatch.setattr("main.analyze_image", AsyncMock(return_value=Analysis(product="shoes", visual_features=[], search_queries=[])))
     search = AsyncMock()
     monkeypatch.setattr("main.search_marketplaces", search)
+    monkeypatch.setattr("main.fetch_main_image", AsyncMock(return_value="data:image/jpeg;base64,AAAA"))
     return search, client.responses.create
 
 
@@ -120,7 +144,8 @@ async def post_image_request(stream=False):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("outcome", ["empty", "filtered", "rejected", "success", "error"])
-async def test_progress_and_final_result(search_services, outcome):
+async def test_progress_and_final_result(search_services, outcome, caplog):
+    caplog.set_level("INFO", logger="main")
     search, generate = search_services
     candidate = {"url": amazon(1), "title": "Shoe"}
     if outcome == "error":
@@ -153,6 +178,10 @@ async def test_progress_and_final_result(search_services, outcome):
     assert data["stats"]["elapsed_seconds"] >= 0
     assert data["stats"]["raw"] == {"empty": 0, "filtered": 1}.get(outcome, 2)
     assert data["stats"]["candidates"] == int(outcome in ("success", "rejected"))
+    logged = [message for message in caplog.messages if "候选商品" in message]
+    assert len(logged) == data["stats"]["candidates"]
+    if logged:
+        assert all(value in logged[0] for value in ("第 1/1 轮", "Amazon", "Shoe", amazon(1)))
     if outcome == "success":
         assert data["page"] and len(data["results"]) == 1
     else:
@@ -245,7 +274,7 @@ async def test_invalid_generation_preserves_results(search_services, tmp_path):
 @pytest.mark.anyio
 async def test_partial_ranking_failure_only_uses_verified_batch(search_services, tmp_path):
     search, generate = search_services
-    search.return_value = ([{"url": amazon(i), "title": f"Shoe {i}"} for i in range(21)], [])
+    search.return_value = ([{"url": amazon(i), "title": f"Shoe {i}"} for i in range(IMAGE_BATCH_SIZE + 1)], [])
     generate.side_effect = [
         APITimeoutError(request=httpx.Request("POST", "https://api.openai.com/v1/responses")),
         Mock(output_text=json.dumps({"items": [{"id": 1, **score()}]})),
@@ -257,7 +286,7 @@ async def test_partial_ranking_failure_only_uses_verified_batch(search_services,
     response = await post_image_request()
     assert response.status_code == 200
     result = response.json()
-    assert [match["url"] for match in result["results"]] == [amazon(20)]
+    assert [match["url"] for match in result["results"]] == [amazon(IMAGE_BATCH_SIZE)]
     assert "未能完成评分" in result["notice"]
     assert result["page"] and len(list(tmp_path.glob("*.html"))) == 1
 
@@ -380,20 +409,47 @@ async def test_home_refreshes_asset_urls_after_changes(monkeypatch, tmp_path):
 
     static = tmp_path / "static"
     static.mkdir()
-    for name in ("index.html", "app.js", "styles.css"):
+    for name in ("index.html", "app.js", "shopee.js", "styles.css"):
         (static / name).write_bytes((main.BASE_DIR / "static" / name).read_bytes())
     monkeypatch.setattr(main, "BASE_DIR", tmp_path)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         first = await client.get("/")
         assert first.headers["cache-control"] == "no-cache"
-        for name in ("app.js", "styles.css"):
+        for name in ("app.js", "shopee.js", "styles.css"):
             path = static / name
             timestamp = path.stat().st_mtime_ns + 2_000_000_000
             os.utime(path, ns=(timestamp, timestamp))
         second = await client.get("/")
-        for name in ("app.js", "styles.css"):
+        for name in ("app.js", "shopee.js", "styles.css"):
             pattern = rf'/static/{re.escape(name)}\?v=\d+'
             old = re.findall(pattern, first.text)
             new = re.findall(pattern, second.text)
             assert len(old) == len(new) == 1
             assert old != new
+
+@pytest.mark.anyio
+async def test_no_main_image_never_scores_title(search_services, monkeypatch):
+    search, rank = search_services
+    search.return_value = ([{"url": amazon(1), "title": "shoes", "content": "shoes"}], [])
+    monkeypatch.setattr("main.fetch_main_image", AsyncMock(return_value=None))
+    response = await post_image_request()
+    result = response.json()
+    assert result["results"] == [] and result["stats"]["missing_images"] == 1
+    assert "没有可比对的商品主图" in result["notice"]
+    rank.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_missing_image_does_not_shift_rating_ids(search_services, monkeypatch):
+    search, generate = search_services
+    search.return_value = ([{"url": amazon(i), "title": "Same title"} for i in range(3)], [])
+    monkeypatch.setattr("main.fetch_main_image", AsyncMock(side_effect=["image-a", None, "image-b"]))
+    generate.side_effect = [
+        Mock(output_text=json.dumps({"items": [{"id": 2, **score()}, {"id": 1, **score(5)}]})),
+        ValueError("no listing"),
+    ]
+    result = (await post_image_request()).json()
+    assert [item["url"] for item in result["results"]] == [amazon(2)]
+    assert result["stats"]["missing_images"] == 1
+    parts = generate.await_args_list[0].kwargs["input"][0]["content"]
+    assert [part["image_url"] for part in parts[2:]] == ["image-a", "image-b"]

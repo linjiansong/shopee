@@ -13,3 +13,34 @@
 #page-link { background:var(--accent); color:white; border-color:var(--accent) }
 .results-section { overflow-wrap:anywhere; scroll-margin-top:24px }
 .results-notice { margin:14px 0 26px; font-size:13px; color:#60677a }
+
+#shopee, #ph-dialog { background:white; border:1px solid var(--line); border-radius:16px; padding:20px; margin-top:16px; color:var(--ink); font-size:14px }
+#shopee summary { color:#514dcb; font-weight:700; cursor:pointer }
+#shopee summary span { font-size:12px; color:#777f90; font-weight:400; margin-left:10px }
+#shopee h3 { font-size:16px; margin:24px 0 10px }
+#shopee p, #ph-dialog p { line-height:1.7; white-space:pre-wrap; color:#596075; font-size:13px }
+#shopee p:empty, #ph-attributes:empty { display:none }
+.ph-head,.ph-connect { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-top:16px }
+.ph-head > div,.ph-connect input { flex:1; min-width:160px }
+#ph-image,#ph-cover { width:122px; height:122px; object-fit:contain; border:1px solid var(--line); border-radius:12px }
+#shopee .ph-head h3 { margin-top:0 }
+#shopee label { display:block; min-width:0; font-size:13px; color:#51576a; margin-top:14px }
+#shopee [hidden],#ph-dialog [hidden] { display:none }
+#shopee :is(input,textarea,select) { width:100%; padding:10px; border:1px solid #daddeb; border-radius:8px; margin-top:6px; font:inherit; color:var(--ink); background:white }
+#shopee textarea { line-height:1.6; resize:vertical }
+#shopee :focus-visible,#ph-dialog :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+#shopee fieldset { border:0; padding:0; margin:0; min-width:0 }
+.ph-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0 14px }
+.ph-four { grid-template-columns:repeat(4,minmax(0,1fr)) }
+#ph-shop { display:block; margin-top:12px; color:#4b498d }
+#shopee button,#ph-dialog button { cursor:pointer; font:inherit; font-weight:600; padding:10px 16px; border:1px solid #dcdafa; border-radius:9px; color:#514dcb; background:#f5f4ff }
+#shopee #ph-preview,#ph-dialog #ph-publish { background:var(--accent); color:white; border:0 }
+#shopee #ph-preview { margin-top:20px }
+#ph-dialog #ph-publish.live { background:#b73923 }
+#shopee button:disabled,#ph-dialog button:disabled { opacity:.5; cursor:not-allowed }
+#shopee #ph-status.error { color:#a73c47 }
+#ph-dialog { margin:auto; max-width:min(540px,92vw); max-height:86vh; overflow-wrap:anywhere; padding:26px }
+#ph-dialog::backdrop { background:#171a3570 }
+#ph-dialog h2 { margin:0 0 18px; font-size:19px }
+#ph-dialog #ph-fields { padding:12px; border-radius:8px; background:#f6f7fb }
+@media(max-width:650px){ .ph-grid { grid-template-columns:repeat(2,minmax(0,1fr)) } #shopee summary span { display:block; margin:6px 0 0 15px } }

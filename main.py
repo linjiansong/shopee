@@ -24,14 +24,17 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI, DefaultAsyncHttpxClient, OpenAIError
 
-from product_ai import Analysis, Rating, analyze_image, rank_candidates, synthesize_listing
+from product_ai import Rating, analyze_image, draft_shopee_copy, image_data_url, rank_candidates, synthesize_listing
+from product_images import fetch_main_image
 from product_page import save_product
+from shopee_publish import router as shopee_router
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="商品图找同款", version="2.0.0")
+app.include_router(shopee_router)
 BASE_DIR = Path(__file__).resolve().parent
 PRODUCT_DIR = BASE_DIR / "products"
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
@@ -49,6 +52,8 @@ RESULT_LIMIT = 50
 MIN_MATCH = 85
 MAX_QUERIES = 4
 BATCH_SIZE = 20
+IMAGE_BATCH_SIZE = 8
+SHOPEE_BROWSER_NOTICE = re.compile(r"this browser is no longer supported", re.IGNORECASE)
 
 # Product IDs are stable across alternate slugs, referral links and tracking parameters.
 PRODUCT_PATHS = {
@@ -157,7 +162,7 @@ def marketplace_for_url(url: str) -> tuple[str, str] | None:
 def _prepare_candidates(results: list[dict], seen: set[tuple] | None = None) -> list[dict]:
     if seen is None:
         seen = set()
-    candidates = []
+    candidates = {}
     for result in results:
         url = str(result.get("url") or "").strip()
         market = marketplace_for_url(url)
@@ -169,16 +174,32 @@ def _prepare_candidates(results: list[dict], seen: set[tuple] | None = None) -> 
         if not match or ".." in path.split("/"):
             continue
         identity = (key, *(part.lower() for part in match.groups() if part))
-        if identity in seen:
+        if identity in seen and identity not in candidates:
+            continue
+        title = str(result.get("title") or "").strip()
+        description = str(result.get("content") or result.get("snippet") or "").strip()
+        if key == "shopee":
+            if SHOPEE_BROWSER_NOTICE.search(description):
+                description = ""
+            if SHOPEE_BROWSER_NOTICE.search(title):
+                slug = re.fullmatch(r"/(.+)-i\.\d+\.\d+/?", path, re.IGNORECASE)
+                name = " ".join(slug[1].replace("-", " ").split()) if slug else ""
+                title = f"（来自链接）{name}" if name else ""
+        if identity in candidates:
+            previous = candidates[identity]
+            if previous["title"] == "商品页面" and title:
+                previous["title"] = title[:300]
+            if not previous["description"]:
+                previous["description"] = description[:900]
             continue
         seen.add(identity)
-        candidates.append({
+        candidates[identity] = {
             "url": url,
-            "title": str(result.get("title") or "").strip()[:300] or "商品页面",
-            "description": str(result.get("content") or result.get("snippet") or "").strip()[:900],
+            "title": title[:300] or "商品页面",
+            "description": description[:900],
             "marketplace": label,
-        })
-    return candidates
+        }
+    return list(candidates.values())
 
 
 def _score_candidates(candidates: list[dict], scores: dict[str, Rating]) -> list[dict]:
@@ -190,15 +211,12 @@ def _score_candidates(candidates: list[dict], scores: dict[str, Rating]) -> list
         matches.append({
             **candidate,
             "match_score": min(100, rating.match_score),
-            "completeness_score": min(100, max(0, rating.completeness_score)),
         })
     return matches
 
 
 def _top_matches(matches: list[dict]) -> list[dict]:
-    return sorted(
-        matches, key=lambda item: (item["match_score"], item["completeness_score"]), reverse=True,
-    )[:RESULT_LIMIT]
+    return sorted(matches, key=lambda item: item["match_score"], reverse=True)[:RESULT_LIMIT]
 
 
 def normalize_candidates(results: list[dict], scores: dict[str, dict] | None = None) -> list[dict]:
@@ -210,11 +228,32 @@ def normalize_candidates(results: list[dict], scores: dict[str, dict] | None = N
     return _top_matches(_score_candidates(_prepare_candidates(results), ratings))
 
 
-async def _score_batches(client: AsyncOpenAI, analysis: Analysis, candidates: list[dict]) -> tuple[list[dict], int]:
-    batches = [candidates[i:i + BATCH_SIZE] for i in range(0, len(candidates), BATCH_SIZE)]
-    ratings = await asyncio.gather(
-        *(rank_candidates(client, analysis, batch) for batch in batches), return_exceptions=True,
-    )
+async def _load_main_images(candidates: list[dict]) -> list[tuple[dict, str]]:
+    slots = asyncio.Semaphore(6)
+    async with httpx.AsyncClient(timeout=8, headers={"Accept-Language": "en-US,en;q=0.9"}) as client:
+        async def load(candidate):
+            url = candidate["url"]
+            key, _ = marketplace_for_url(url)
+            async with slots:
+                try:
+                    return await asyncio.wait_for(fetch_main_image(client, url, MARKETPLACES[key]["domains"]), 16)
+                except asyncio.TimeoutError:
+                    logger.info("获取主图超时 %s", url)
+                    return None
+
+        images = await asyncio.gather(*(load(candidate) for candidate in candidates))
+    return [(candidate, image) for candidate, image in zip(candidates, images) if image]
+
+
+async def _score_batches(client: AsyncOpenAI, reference: str, pairs: list[tuple[dict, str]]) -> tuple[list[dict], int]:
+    batches = [pairs[i:i + IMAGE_BATCH_SIZE] for i in range(0, len(pairs), IMAGE_BATCH_SIZE)]
+    slots = asyncio.Semaphore(3)
+
+    async def compare(batch):
+        async with slots:
+            return await rank_candidates(client, reference, [image for _, image in batch])
+
+    ratings = await asyncio.gather(*(compare(batch) for batch in batches), return_exceptions=True)
     matches, errors = [], []
     for batch, scores in zip(batches, ratings):
         if isinstance(scores, (OpenAIError, ValueError)):
@@ -222,7 +261,9 @@ async def _score_batches(client: AsyncOpenAI, analysis: Analysis, candidates: li
         elif isinstance(scores, BaseException):
             raise scores
         else:
-            matches.extend(_score_candidates(batch, scores))
+            # Model IDs refer only to this batch of successfully loaded images.
+            by_url = {batch[r.id - 1][0]["url"]: r for r in scores if 1 <= r.id <= len(batch)}
+            matches.extend(_score_candidates([item for item, _ in batch], by_url))
     if errors and len(errors) == len(batches):
         raise errors[0]
     return matches, len(errors)
@@ -269,7 +310,7 @@ async def index() -> HTMLResponse:
     html = (static / "index.html").read_text(encoding="utf-8")
     html = html.replace("{{MAX_UPLOAD_MB}}", str(MAX_UPLOAD_BYTES // (1024 * 1024)))
     # Firefox can reuse unversioned assets across server restarts without revalidation.
-    for asset in ("app.js", "styles.css"):
+    for asset in ("app.js", "shopee.js", "styles.css"):
         path = f"/static/{asset}"
         html = html.replace(path, f"{path}?v={(static / asset).stat().st_mtime_ns}")
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
@@ -278,6 +319,19 @@ async def index() -> HTMLResponse:
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.post("/api/shopee/draft")
+async def shopee_draft(source: str = Form(..., min_length=1, max_length=12000)):
+    if not os.getenv("OPENAI_API_KEY"):
+        raise HTTPException(503, "请先配置 OPENAI_API_KEY。")
+    client = create_openai_client()
+    try:
+        return await draft_shopee_copy(client, source)
+    except (OpenAIError, ValueError):
+        raise HTTPException(502, "英文草稿生成失败，请重试或手动编辑。") from None
+    finally:
+        await client.close()
 
 
 @app.get("/products/{product_id}.html", response_class=FileResponse)
@@ -358,6 +412,8 @@ async def _search_events(data: bytes, content_type: str, include_image: bool) ->
         failed_markets: set[str] = set()
         incomplete_ranking = False
         raw_count = 0
+        missing_images = 0
+        reference = image_data_url(data, content_type)
         queries = queries[:MAX_QUERIES]
         for number, query in enumerate(queries, 1):
             current = f"第 {number}/{len(queries)} 轮"
@@ -374,10 +430,25 @@ async def _search_events(data: bytes, content_type: str, include_image: bool) ->
             failed_markets.update(failures)
             raw_count += len(results)
             candidates = _prepare_candidates(results, seen)
+            if not candidates:
+                yield progress(f"{current}返回 {len(results)} 条，没有新增候选")
+                continue
+            yield progress(f"{current}返回 {len(results)} 条，新增 {len(candidates)} 个候选，正在读取商品主图")
+            for index, candidate in enumerate(candidates, 1):
+                logger.info(
+                    "%s 候选商品 %d/%d | %s | %r | %s",
+                    current, index, len(candidates), candidate["marketplace"], candidate["title"], candidate["url"],
+                )
+            pairs = await _load_main_images(candidates)
+            skipped = len(candidates) - len(pairs)
+            missing_images += skipped
+            if not pairs:
+                yield progress(f"{current}没有可比对的主图，跳过 {skipped} 个候选")
+                continue
             stage = "OpenAI 商品评分"
-            yield progress(f"{current}返回 {len(results)} 条，新增 {len(candidates)} 个待评分商品")
+            yield progress(f"{current}正在比对 {len(pairs)} 张商品主图，跳过 {skipped} 个无可用主图的候选")
             try:
-                confirmed, failed_batches = await _score_batches(client, analysis, candidates)
+                confirmed, failed_batches = await _score_batches(client, reference, pairs)
             except (OpenAIError, ValueError):
                 if not matches:
                     raise
@@ -392,7 +463,10 @@ async def _search_events(data: bytes, content_type: str, include_image: bool) ->
 
         matches = _top_matches(matches)
         page = None
-        notices = ["根据图片特征、公开商品标题和摘要判断同款，未逐张核对商家图片。"]
+        listing = None
+        notices = ["仅根据上传图片与商品页主图的视觉相似度判断同款。"]
+        if missing_images:
+            notices.append(f"{missing_images} 个候选未获取到可用主图，已跳过。")
         if failed_markets:
             notices.append("部分搜索请求失败，涉及" + "、".join(sorted(failed_markets)) + "。")
         if incomplete_ranking:
@@ -415,8 +489,10 @@ async def _search_events(data: bytes, content_type: str, include_image: bool) ->
             notices.append("未收到公开搜索结果，未生成商品页。")
         elif not seen:
             notices.append("搜索结果中没有可识别的商品详情链接，未生成商品页。")
+        elif missing_images == len(seen):
+            notices.append("没有可比对的商品主图，未生成商品页。")
         else:
-            notices.append(f"没有商品同时满足同款判断和匹配分至少 {MIN_MATCH} 分的条件，未生成商品页。")
+            notices.append(f"没有商品同时满足同款判断和主图相似度至少 {MIN_MATCH} 分的条件，未生成商品页。")
         elapsed = round(monotonic() - started, 1)
         logger.info("搜索结束，用时 %.1f 秒，返回 %d 条，去重后商品 %d 个，入选 %d 个，HTML %s",
                     elapsed, raw_count, len(seen), len(matches), "已保存" if page else "未生成")
@@ -425,9 +501,11 @@ async def _search_events(data: bytes, content_type: str, include_image: bool) ->
             "visual_features": analysis.visual_features,
             "queries": used_queries,
             "results": matches,
+            "listing": listing.model_dump() if listing else None,
             "page": page,
             "notice": "".join(notices),
-            "stats": {"raw": raw_count, "candidates": len(seen), "elapsed_seconds": elapsed},
+            "stats": {"raw": raw_count, "candidates": len(seen), "missing_images": missing_images,
+                      "elapsed_seconds": elapsed},
         }}
     except (APITimeoutError, httpx.TimeoutException) as exc:
         if isinstance(exc, httpx.ConnectTimeout) or isinstance(exc.__cause__, httpx.ConnectTimeout):

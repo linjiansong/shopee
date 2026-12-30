@@ -1,10 +1,13 @@
 import base64
 import json
+import re
+from io import BytesIO
 from pathlib import Path
 
 import httpx
 import pytest
 from openai import AsyncOpenAI
+from PIL import Image
 
 import main
 
@@ -60,12 +63,21 @@ async def test_upload_to_standalone_page(monkeypatch, tmp_path, include_image, m
             answer = {"product": "帽子", "visual_features": ["蓝色", "白色条纹"],
                       "search_queries": ["hat", "hat", "blue hat", "unused"]}
         elif schema == "Ratings":
-            batch = json.loads(content[0]["text"])["candidates"]
+            # The scoring model sees the upload followed by photos only, with no search metadata.
+            assert all(value not in request.content.decode() for value in ("Hat ", "Blue cotton", "visual_features", "amazon.com"))
+            images = [part["image_url"] for part in content[1:]]
+            if mode == "chat":
+                images = [image["url"] for image in images]
+            assert images[0] == "data:image/png;base64," + PNG
+            batch = []
+            for photo in images[1:]:
+                assert photo.startswith("data:image/jpeg;base64,")
+                with Image.open(BytesIO(base64.b64decode(photo.split(",")[1]))) as image:
+                    batch.append(image.getpixel((0, 0))[0])
             batches.append(batch)
             answer = {"items": [
-                {"id": item["id"], "same_product": True, "completeness_score": 75,
-                 "match_score": 85 + int(item["title"].split()[1])}
-                for item in batch
+                {"id": i, "same_product": True, "match_score": 85 + shade}
+                for i, shade in enumerate(batch, 1)
             ]}
         else:
             assert schema == "Listing"
@@ -92,7 +104,16 @@ async def test_upload_to_standalone_page(monkeypatch, tmp_path, include_image, m
 
     monkeypatch.setattr(main, "AsyncOpenAI", offline_sdk)
     async def offline_search(self, request):
-        return tavily(request)
+        if request.url.host == "api.tavily.com":
+            return tavily(request)
+        assert "authorization" not in request.headers
+        if request.url.path.startswith("/photos/"):
+            shade = int(request.url.path.split("/")[-1])
+            photo = BytesIO()
+            Image.new("L", (128, 128), shade).save(photo, "PNG")
+            return httpx.Response(200, content=photo.getvalue())
+        number = int(re.search(r"(\d+)(?:\.html)?$", request.url.path)[1])
+        return httpx.Response(200, text=f'<meta property="og:image" content="/photos/{number}">')
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", offline_search)
     async with async_client(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
@@ -104,10 +125,12 @@ async def test_upload_to_standalone_page(monkeypatch, tmp_path, include_image, m
         payload = result.json()
         assert payload["queries"] == ["hat", "blue hat"]
         assert sorted(searches) == sorted((d, q) for d in URLS for q in payload["queries"])
-        assert sum(map(len, batches)) == 60 and max(map(len, batches)) <= 20
+        assert sum(map(len, batches)) == 60 and max(map(len, batches)) <= main.IMAGE_BATCH_SIZE
         matches = payload["results"]
         assert len({item["url"] for item in matches}) == len(matches) == 50
         assert matches[0]["match_score"] == 100
+        assert all(item["match_score"] == 85 + int(item["title"].split()[1]) for item in matches)
+        assert "data:image/jpeg" not in result.text
         assert [item["title"] for item in synthesis] == [item["title"] for item in matches]
         page = payload["page"]
         assert page["url"].startswith("/products/") and page["url"].endswith(".html")

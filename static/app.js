@@ -105,6 +105,7 @@ function escapeHTML(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 }
 function renderResults(data) {
+  prepareShopee(data, selectedFile);
   const results = Array.isArray(data.results) ? data.results : [];
   document.querySelector('#generated-page').hidden = !data.page;
   if (data.page) {
@@ -120,7 +121,7 @@ function renderResults(data) {
   const cards = results.map((item, index) => `<article class="result-card">
     <div class="card-top"><span class="market-badge">${escapeHTML(item.marketplace)}</span><span class="rank">候选 ${String(index + 1).padStart(2, '0')}</span></div>
     <h3>${escapeHTML(item.title)}</h3><p class="description">${escapeHTML(item.description || '此页面未提供可用的商品描述摘要。')}</p>
-    <div class="score-row"><span>匹配度 <b class="score match">${Number(item.match_score) || 0}%</b></span><span>描述完整度 <b class="score">${Number(item.completeness_score) || 0}%</b></span></div>
+    <div class="score-row"><span>主图相似度 <b class="score match">${Number(item.match_score) || 0}%</b></span></div>
     <a class="card-link" href="${escapeHTML(item.url)}" target="_blank" rel="noopener noreferrer">查看商品页面 <svg viewBox="0 0 24 24"><path d="M14 4h6v6m-11 5L20 4M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg></a>
   </article>`).join('');
   document.querySelector('#results').innerHTML = cards;

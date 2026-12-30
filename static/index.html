@@ -13,7 +13,7 @@
     <section class="hero">
       <div class="eyebrow"><span></span> 跨境商品发现助手</div>
       <h1>一张图片，发现<br><em>更多同款可能。</em></h1>
-      <p class="intro">上传一张商品图，从四个平台合计筛选最多 50 个同款链接，综合商品亮点和规格，生成可下载的 HTML 商品页。</p>
+      <p class="intro">上传一张商品图，与四个平台的商品主图逐一比对，筛选最多 50 个同款链接，综合商品亮点和规格，生成可下载的 HTML 商品页。</p>
       <form id="search-form">
         <label id="dropzone" class="dropzone" for="image-input">
           <input id="image-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-max-mb="{{MAX_UPLOAD_MB}}" hidden>
@@ -40,6 +40,67 @@
           <a id="page-download" download>下载 HTML</a>
         </div>
       </article>
+      <details id="shopee">
+        <summary>上架到 Shopee 菲律宾站 <span>编辑英文资料 · 预览商品 · 确认发布</span></summary>
+        <form id="listing-form">
+          <div class="ph-head">
+            <img id="ph-image" alt="待上架主图">
+            <div>
+              <h3>商品资料</h3>
+              <p>仅使用你上传的图片作为主图。请核实图片使用权、品牌和规格。</p>
+              <button type="button" id="ph-draft">生成英文文案</button>
+            </div>
+          </div>
+          <p id="ph-checks"></p>
+          <label>英文标题<input name="title" required minlength="5" maxlength="120"></label>
+          <label>英文描述<textarea name="description" required rows="6" minlength="20" maxlength="3000"></textarea></label>
+          <div class="ph-grid">
+            <label>商家 SKU<input name="sku" required maxlength="100"></label>
+            <label>售价（PHP）<input name="price" type="number" min="0.01" step="0.01" required></label>
+            <label>库存（件）<input name="stock" type="number" min="1" max="999999" required></label>
+          </div>
+          <h3>包裹与物流</h3>
+          <div class="ph-grid ph-four">
+            <label>重量（kg）<input name="weight" type="number" min="0.001" step="0.001" required></label>
+            <label>长（cm）<input name="length" type="number" min="1" required></label>
+            <label>宽（cm）<input name="width" type="number" min="1" required></label>
+            <label>高（cm）<input name="height" type="number" min="1" required></label>
+          </div>
+          <h3>店铺与类目</h3>
+          <p>先按 README 完成店铺授权。填写英文标题后读取店铺，可获取类目推荐。未连接店铺时可预览草稿。</p>
+          <div class="ph-connect">
+            <input id="ph-key" aria-label="本服务的上架口令" placeholder="本服务的上架口令" type="password" autocomplete="off">
+            <button type="button" id="ph-connect">读取店铺与类目</button>
+          </div>
+          <strong id="ph-shop"></strong>
+          <fieldset id="ph-options" hidden disabled>
+            <label>商品类目<select name="category_id" required></select></label>
+            <div id="ph-attributes" class="ph-grid"></div>
+            <div class="ph-grid">
+              <label>物流渠道<select name="logistic_id" required></select></label>
+              <label hidden>物流尺寸<select name="size_id" disabled></select></label>
+              <label hidden>运费（PHP）<input type="number" name="shipping_fee" min="0" step="0.01" disabled></label>
+              <label>仓库 ID（选填）<input name="location_id" maxlength="64"></label>
+              <label>品牌 ID（无品牌填 0）<input type="number" name="brand_id" min="0"></label>
+              <label>品牌原名<input name="brand_name" placeholder="无品牌填 No Brand" maxlength="100"></label>
+            </div>
+          </fieldset>
+          <button type="submit" id="ph-preview">预览上架商品</button>
+          <p id="ph-status" role="status"></p>
+        </form>
+      </details>
+      <dialog id="ph-dialog" aria-labelledby="ph-target">
+        <h2 id="ph-target"></h2>
+        <img alt="待发布主图" id="ph-cover">
+        <h3 id="ph-name"></h3>
+        <p id="ph-description"></p>
+        <p id="ph-fields"></p>
+        <label id="ph-agreement"><input type="checkbox" id="ph-confirm">我已核对店铺、图片、售价、库存和商品资料，确认提交。</label>
+        <div class="ph-connect">
+          <button type="button" id="ph-back">返回编辑</button>
+          <button type="button" id="ph-publish" disabled>确认提交</button>
+        </div>
+      </dialog>
       <p id="notice" class="results-notice"></p>
       <div class="results-heading">
         <div>
@@ -54,6 +115,7 @@
     </section>
     <footer><span>以公开网页信息为依据 · 结果仅供参考</span><span>商品匹配，不保证完全相同</span></footer>
   </main>
+  <script src="/static/shopee.js"></script>
   <script src="/static/app.js" defer></script>
 </body>
 </html>
