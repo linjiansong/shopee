@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
-  <title>$title · 商品详情</title>
+  <title>$title · $kind</title>
   <style>
     * { box-sizing: border-box }
     body { margin: 0; background: #f6f7fb; color: #222537; font: 16px/1.85 system-ui,sans-serif; overflow-wrap:anywhere }
@@ -37,7 +37,7 @@
 </head>
 <body>
   <main id="top">
-    <header><b>图搜同款　/　商品详情</b><a href="#sources">查看 $count 个来源 ↓</a></header>
+    <header><b>图搜同款　/　$kind</b>$source_link</header>
     <article>
       <div class="overview">
         $photo
@@ -47,11 +47,8 @@
       $specs
       $checks
     </article>
-    <footer><span>根据公开商品摘要整理，款式和规格请以实物为准。</span><a href="#top">回到顶部 ↑</a></footer>
-    <section id="sources">
-      <h2>参考商品 · $count</h2>
-      <ol>$sources</ol>
-    </section>
+    <footer><span>$note</span><a href="#top">回到顶部 ↑</a></footer>
+    $references
   </main>
 </body>
 </html>

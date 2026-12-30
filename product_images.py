@@ -4,6 +4,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
+import ssl
+from html import unescape
 from html.parser import HTMLParser
 from io import BytesIO
 
@@ -17,10 +20,37 @@ IMAGE_DOMAINS = (
     "media-amazon.com", "ssl-images-amazon.com", "images-amazon.com",
     "alicdn.com", "lazcdn.com", "slatic.net",
     "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokv.com", "ibytedtos.com",
-    "susercontent.com", "shopeemobile.com",
+    "ttcdn-us.com", "ttcdn.com", "susercontent.com", "shopeemobile.com",
 )
 PAGE_LIMIT = 4 * 1024 * 1024
 IMAGE_LIMIT = 8 * 1024 * 1024
+
+
+def indexed_main_image(market: str, raw: str | None) -> str:
+    """Only read the individual product's gallery, never query-wide Tavily images."""
+    if not isinstance(raw, str):
+        return ""
+    page = unescape(raw[:60000]).replace(r"\_", "_")
+    if market == "lazada":
+        gallery = re.search(r'<div\b[^>]*\bclass=["\']seo-gallery["\'][^>]*>', page, re.I)
+        if gallery:
+            first = re.search(r"<img\b[^>]*>", page[gallery.end():gallery.end() + 4000], re.I)
+            if first:
+                src = re.search(r"""\bsrc=["']((?:https:)?//[^"'\s]+)["']""", first[0], re.I)
+                return src[1] if src else ""
+    elif market == "amazon":
+        # Main Amazon image sizes precede the thumbnail strip. Skip navigation and ads.
+        for match in re.finditer(r"!\[[^\]\n]*\]\((https://[^/\s]+/images/I/[^\s)]+)\)", page):
+            if re.search(r"\._AC_S[XY]\d{3,4}[_.,]", match[1]):
+                following = page[match.end():match.end() + 1800]
+                if "_AC_US" in following or "Click to see full view" in following:
+                    return match[1]
+    elif market == "tiktok":
+        # TikTok's product gallery follows the shop logo and navigation icons.
+        first = re.search(r"!\[Image \d+: [^\]\n]+\]\((https://p\d+-oec-[^/\s]+/[^\s)]+)\)", page)
+        if first and "Related products" not in page[:first.start()]:
+            return first[1]
+    return ""
 
 
 def _product_image(data) -> str:
@@ -113,21 +143,40 @@ def _prepare_image(data: bytes) -> str:
         return image_data_url(output.getvalue(), "image/jpeg")
 
 
-async def fetch_main_image(client: httpx.AsyncClient, url: str, domains: tuple[str, ...]) -> str | None:
+_IMAGE_ERRORS = (httpx.HTTPError, httpx.InvalidURL, ValueError, OSError, Image.DecompressionBombError,
+                 SyntaxError, AssertionError)
+
+
+async def fetch_main_image(client: httpx.AsyncClient, url: str, domains: tuple[str, ...],
+                           indexed: str = "") -> str | None:
     try:
         original = httpx.URL(url)
+        if indexed:
+            # The indexed page may contain the gallery even when the live page needs JS.
+            try:
+                _, data = await _download(client, original.join(indexed), IMAGE_DOMAINS, IMAGE_LIMIT)
+                return await asyncio.to_thread(_prepare_image, data)
+            except _IMAGE_ERRORS as exc:
+                reason = type(exc).__name__
+                cause = exc
+                while cause:
+                    if isinstance(cause, ssl.SSLCertVerificationError):
+                        reason = "TLS 证书校验失败"
+                        break
+                    cause = cause.__cause__
+                logger.info("索引主图不可用（%s），尝试商品详情页 %s", reason, url)
         page_url, html = await _download(client, original, domains, PAGE_LIMIT)
-        # Never use a login page's share image or another product after a redirect.
         if page_url.path.rstrip("/") != original.path.rstrip("/"):
+            logger.info("跳过主图：商品页跳转到其他路径 %s", url)
             return None
         page = ProductPage()
         await asyncio.to_thread(page.feed, html.decode("utf-8", "replace"))
         source = page.main_image()
         if not source:
+            logger.info("跳过主图：公开商品页未提供主图地址 %s", url)
             return None
         _, data = await _download(client, page_url.join(source), domains + IMAGE_DOMAINS, IMAGE_LIMIT)
         return await asyncio.to_thread(_prepare_image, data)
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError, OSError, Image.DecompressionBombError,
-            SyntaxError, AssertionError) as exc:
+    except _IMAGE_ERRORS as exc:
         logger.info("跳过无法读取主图的商品 (%s) %s", type(exc).__name__, url)
         return None

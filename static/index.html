@@ -23,6 +23,7 @@
           <img id="preview" alt="待搜索商品预览" hidden>
         </label>
         <label class="image-option"><input id="include-image" type="checkbox">将上传的原图嵌入 HTML 一起保存</label>
+        <label class="image-option"><input id="image-draft" type="checkbox">没有同款时，仅按原图生成 HTML 草稿</label>
         <button id="submit-button" class="submit-button" type="submit" disabled><span>寻找同款并生成商品页</span><svg viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
       </form>
       <p class="market-note"><span>搜索站点</span><b>Lazada PH</b><i>·</i><b>TikTok Shop</b><i>·</i><b>Amazon</b><i>·</i><b>Shopee PH</b></p>
@@ -106,12 +107,17 @@
         <div>
           <div class="eyebrow">搜索结果</div>
           <h2 id="matched-title" hidden>为你找到 <span id="result-count"></span> 个候选</h2>
-          <h2 id="empty-title" hidden>没有找到相应的产品链接</h2>
+          <h2 id="empty-title" hidden>没有通过同款筛选的商品</h2>
         </div>
         <div id="product-label" class="product-label"></div>
       </div>
       <div id="features" class="features"></div>
       <div id="results" class="results-grid"></div>
+      <section id="review" hidden>
+        <h3>未入选的近似商品</h3>
+        <p class="results-notice">按主图相似度列出前 5 个，供人工核对。这些商品不会用于生成商品页。</p>
+        <div id="review-links" class="results-grid"></div>
+      </section>
     </section>
     <footer><span>以公开网页信息为依据 · 结果仅供参考</span><span>商品匹配，不保证完全相同</span></footer>
   </main>

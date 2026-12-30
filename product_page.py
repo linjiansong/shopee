@@ -6,7 +6,7 @@ from string import Template
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
-from product_ai import Fact, Listing, image_data_url
+from product_ai import Analysis, Fact, Listing, image_data_url
 
 TEMPLATE = Path(__file__).parent / "templates" / "product.html"
 
@@ -20,6 +20,14 @@ def _facts(heading: str, facts: list[Fact]) -> str:
                          for i in dict.fromkeys(fact.sources))
         rows.append(f"<li>{escape(fact.text)} <small>{links}</small></li>")
     return f'<section><h2>{heading}</h2><ul>{"".join(rows)}</ul></section>'
+
+
+def image_draft_listing(analysis: Analysis) -> Listing:
+    return Listing(
+        title=analysis.product, description="以下外观特征由上传图片识别得到，尚未通过同款商品资料核实。",
+        highlights=[Fact(text=text, sources=[]) for text in analysis.visual_features if text],
+        specifications=[], checks=["请核实图片识别结果、商品型号、尺寸、材质和包装清单后再发布。"],
+    )
 
 
 def save_product(directory: Path, listing: Listing, matches: list[dict],
@@ -37,10 +45,14 @@ def save_product(directory: Path, listing: Listing, matches: list[dict],
     )
     document = Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
         title=escape(listing.title), description=escape(listing.description),
-        photo=photo, highlights=_facts("商品亮点", listing.highlights),
+        kind="商品详情" if matches else "原图草稿 · 待核实",
+        source_link=f'<a href="#sources">查看 {len(matches)} 个来源 ↓</a>' if matches else "",
+        note="根据公开商品摘要整理，款式和规格请以实物为准。" if matches else "仅依据上传图片整理，未确认同款。",
+        photo=photo, highlights=_facts("商品亮点" if matches else "可见外观", listing.highlights),
         specs=_facts("规格与细节", listing.specifications),
         checks=f'<aside><h2>待核实事项</h2><ul>{checks}</ul></aside>' if checks else "",
-        count=len(matches), sources=sources,
+        references=(f'<section id="sources"><h2>参考商品 · {len(matches)}</h2><ol>{sources}</ol></section>'
+                    if matches else ""),
     )
     directory.mkdir(parents=True, exist_ok=True)
     destination = directory / f"{uuid4().hex}.html"

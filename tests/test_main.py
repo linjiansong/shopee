@@ -453,3 +453,41 @@ async def test_missing_image_does_not_shift_rating_ids(search_services, monkeypa
     assert result["stats"]["missing_images"] == 1
     parts = generate.await_args_list[0].kwargs["input"][0]["content"]
     assert [part["image_url"] for part in parts[2:]] == ["image-a", "image-b"]
+
+
+def test_indexed_image_stays_with_its_product():
+    from main import _prepare_candidates
+    url = "https://shop.tiktok.com/ph/pdp/table-fan/123"
+    image = "https://p16-oec-ph.ttcdn.com/hero.webp"
+    indexed = {}
+    rows = [{"url": url}, {"url": "https://www.tiktok.com/product/123",
+                           "raw_content": f"![Image 2: Fan]({image})"},
+            {"url": "https://www.tiktok.com/product/456"}]
+    candidates = _prepare_candidates(rows, indexed=indexed)
+    assert len(candidates) == 2 and indexed == {url: image}
+    assert image not in str(candidates)
+
+
+@pytest.mark.anyio
+async def test_review_and_draft_only_use_image_analysis(search_services, tmp_path, caplog):
+    caplog.set_level("INFO", logger="main")
+    search, generate = search_services
+    search.return_value = ([{"url": amazon(i), "title": "NOT-FOR-DRAFT"} for i in range(7)], [])
+    generate.return_value = Mock(output_text=json.dumps({"items": [
+        {"id": i, **score(50 + i, same=False)} for i in range(1, 7)
+    ]}))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/api/search", data={"image_draft": "true"},
+                                     files={"file": ("item.jpg", b"test", "image/jpeg")})
+    result = response.json()
+    assert result["results"] == []
+    assert result["stats"]["scored"] == 6 and result["stats"]["best_score"] == 56
+    assert [r["match_score"] for r in result["review"]] == [56, 55, 54, 53, 52]
+    assert "未能完成评分" in result["notice"]
+    assert "可用主图 7 张，完成评分 6 张，最高分 56" in caplog.text
+    assert result["page"]["draft"]
+    document = next(tmp_path.glob("*.html")).read_text()
+    assert "原图草稿" in document and "shoes" in document
+    assert "NOT-FOR-DRAFT" not in document and "参考商品" not in document
+    assert "data:image/" not in document
+    generate.assert_awaited_once()
